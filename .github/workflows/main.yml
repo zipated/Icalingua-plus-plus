@@ -1,8 +1,11 @@
 name: CI
 
 on:
-  - push
-  - workflow_dispatch
+  push:
+    paths:
+      - '.github/workflows/docker.yml'
+      - 'icalingua-bridge-oicq/**'
+  workflow_dispatch:
 
 env:
   SIGNPATH_ENABLED: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/develop' && vars.ENABLE_DEVELOP_SIGN == 'true') }}
