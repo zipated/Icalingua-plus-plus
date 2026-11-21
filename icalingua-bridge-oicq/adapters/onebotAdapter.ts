@@ -677,6 +677,15 @@ const refreshRkey = async () => {
     }
 }
 
+// 看日志用
+const runAction = (label: string, promise: Promise<unknown>) => {
+    void promise.catch((e) => {
+        const reason = e instanceof Error ? e.message : String(e)
+        console.warn(`${label}失败：`, reason)
+        clients.messageError(`${label}失败：${reason}`)
+    })
+}
+
 const replaceRkey = (url: string) => {
     if (!rkey.length) return url
     if (!url) return url
@@ -1346,7 +1355,12 @@ const adapter: typeof oicqAdapter = {
         }
     },
     reportRead(messageId: string): any {
-        bot.markMessageAsRead(Number(messageId))
+        // 客户端可能传回本地库里的历史id
+        const numericId = Number(messageId)
+        if (!Number.isInteger(numericId) || numericId === 0) return
+        void bot.markMessageAsRead(numericId).catch((e) => {
+            console.warn('标记已读失败：', e instanceof Error ? e.message : e)
+        })
     },
     async makeForward(
         fakes: FakeMessage | Iterable<FakeMessage>,
@@ -1386,7 +1400,7 @@ const adapter: typeof oicqAdapter = {
         }
     },
     setGroupAnonymousBan(gin: number, flag: string, duration?: number): any {
-        bot.setGroupAnonymousBan(gin, flag, duration)
+        runAction('禁言匿名用户', bot.setGroupAnonymousBan(gin, flag, duration))
     },
     setGroupRemark(gin: number, remark: string): any {
         bot.setGroupRemark(gin, remark)
