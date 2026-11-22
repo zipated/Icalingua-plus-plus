@@ -5,6 +5,7 @@ import StorageProvider from '@icalingua/types/StorageProvider'
 import MongoStorageProvider from '@icalingua/storage-providers/MongoStorageProvider'
 import RedisStorageProvider from '@icalingua/storage-providers/RedisStorageProvider'
 import SQLStorageProvider from '@icalingua/storage-providers/SQLStorageProvider'
+import { dedupeHistoryBatch } from '@icalingua/storage-providers/HistoryDedupe'
 import { FavoriteRequest, FavoriteResponse } from '@icalingua/types/Favorites'
 import { SelfProfileActionResult, SelfProfileResponse } from '@icalingua/types/SelfProfile'
 import { broadcast, broadcastDatabaseUpgradeProgress } from '../providers/socketIoProvider'
@@ -1542,35 +1543,13 @@ const adapter: typeof oicqAdapter = {
                         console.error(e)
                     }
                 }
-                // 检查第一条消息是否已存在（在存储之前检查）
-                // 优先传入带真实时间戳的 ID，由存储层一次完成精确变体（含 time=0）与时间窗查询
+                // _id 跨适配器不通用，按 时间+发送者+内容 判重
                 const firstMsg = batchMessages[0]
-                const firstRawMsg = history.messages[0]
-                let firstMsgExists = false
-                if (firstMsg && firstRawMsg) {
-                    const msgTime = Number(firstRawMsg.time) > 0 ? Math.trunc(Number(firstRawMsg.time)) : 0
-                    const lookupId =
-                        msgTime > 0
-                            ? isGroup
-                                ? encodeGroupMessageId(
-                                      peerId,
-                                      Number(firstRawMsg.sender_id),
-                                      Number(firstRawMsg.message_seq),
-                                      msgTime,
-                                  )
-                                : encodePrivateMessageId(
-                                      peerId,
-                                      Number(firstRawMsg.message_seq),
-                                      msgTime,
-                                      Number(firstRawMsg.sender_id) === uin,
-                                  )
-                            : (firstMsg._id as string)
-                    firstMsgExists = !!(await storage.getMessage(roomId, lookupId))
-                }
+                const { fresh, boundaryStored } = await dedupeHistoryBatch(storage, roomId, batchMessages)
                 // 边拉边存：每批消息立即存入数据库
-                if (batchMessages.length > 0) {
-                    await storage.addMessages(roomId, batchMessages)
-                    totalCount += batchMessages.length
+                if (fresh.length > 0) {
+                    await storage.addMessages(roomId, fresh)
+                    totalCount += fresh.length
                 }
                 if (reachedMinDate) {
                     console.log('reachedMinDate break')
@@ -1581,8 +1560,8 @@ const adapter: typeof oicqAdapter = {
                     break
                 }
                 startSeq = Number(history.next_message_seq)
-                if (firstMsgExists) {
-                    console.log('firstMsg exists break', firstMsg._id)
+                if (boundaryStored) {
+                    console.log('history boundary stored break', firstMsg._id)
                     break
                 }
             }
