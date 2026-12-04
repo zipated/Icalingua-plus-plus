@@ -14,8 +14,8 @@ env:
   ALIYUN_IMAGE: registry.cn-hangzhou.aliyuncs.com/zipated/icalingua-bridge-oicq
   TAG_PREFIX: git
   TAG_SUFFIX: ${{ github.ref_name }}
-  ICALINGUA_SHORT_SHA: 5aaccf9
-  MEOW_VERSION: v0.9.0
+  ICALINGUA_SHORT_SHA: bc9614c
+  MEOW_VERSION: v0.18.1
 
 jobs:
   docker:
