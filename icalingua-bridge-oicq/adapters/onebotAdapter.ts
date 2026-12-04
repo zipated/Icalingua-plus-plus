@@ -50,6 +50,7 @@ import {
     splitContentByMediaOrder,
 } from '../utils/messageMediaOrder'
 import formatDate from '../utils/formatDate'
+import { sortHistoryOldestFirst } from '../utils/historyOrder'
 import { Socket } from 'socket.io'
 import SendMessageParams from '@icalingua/types/SendMessageParams'
 import crypto from 'crypto'
@@ -77,6 +78,41 @@ const sendOnlineState = (target?: Socket) =>
         { online, nick: nickname, uin, sysInfo: getSysInfo() + backendInfo, bkn: 0, canSetMessageReaction: true },
         target,
     )
+
+// NotRainMeow 的消息对象不带 emoji_reactions，历史与刷新要单独查一次汇总
+const REACTION_BACKFILL_CONCURRENCY = 4
+
+const fetchReactionSummary = async (messageId: number): Promise<Message['emoji_reactions']> => {
+    try {
+        const summary = await bot.getMsgEmojiLikes(messageId)
+        if (!Array.isArray(summary) || !summary.length) return undefined
+        return summary
+            .filter((entry) => entry?.emoji_id)
+            .map((entry) => ({
+                id: String(entry.emoji_id),
+                type:
+                    entry.emoji_type === 1 || entry.emoji_type === 2
+                        ? entry.emoji_type
+                        : reactionTypeFromId(String(entry.emoji_id)),
+                count: Number(entry.count) || 0,
+                is_clicked: (entry.users ?? []).some((user) => Number(user.user_id) === uin),
+            }))
+    } catch (error) {
+        console.warn('获取消息表情回应失败', messageId, error instanceof Error ? error.message : error)
+        return undefined
+    }
+}
+
+const fillHistoryReactions = async (messages: Message[]) => {
+    const queue = messages.filter((message) => !message.emoji_reactions?.length)
+    const worker = async () => {
+        for (let message = queue.shift(); message; message = queue.shift()) {
+            const reactions = await fetchReactionSummary(Number(message._id))
+            if (reactions?.length) message.emoji_reactions = reactions
+        }
+    }
+    await Promise.all(Array.from({ length: Math.min(REACTION_BACKFILL_CONCURRENCY, queue.length) }, worker))
+}
 
 // 群成员信息缓存
 const MEMBER_CACHE_TTL = 5 * 60 * 1000 // 5分钟
@@ -640,8 +676,14 @@ const attachEventHandler = () => {
         storage.addMessage(roomId, message)
     })
     bot.on('groupMsgEmojiLike', (data) => {
-        const messageId = data.message_id === undefined || data.message_id === null ? null : String(data.message_id)
-        if (!data.group_id || !messageId) return
+        // 认不出消息时服务端会退回 message_seq，这个 ID 在本地库里不存在，跳过
+        const unresolved =
+            data.message_id === undefined ||
+            data.message_id === null ||
+            Number(data.message_id) === 0 ||
+            (data.message_seq !== undefined && Number(data.message_id) === Number(data.message_seq))
+        if (!data.group_id || unresolved) return
+        const messageId = String(data.message_id)
         const set = typeof data.is_add === 'boolean' ? data.is_add : data.sub_type === 'add'
         for (const like of data.likes ?? []) {
             const id = String(like?.emoji_id ?? '')
@@ -1280,6 +1322,7 @@ const adapter: typeof oicqAdapter = {
         const res = await adapter.getMsg(messageId)
         if (!res.error) {
             const data = res.data
+            const reactions = roomId < 0 ? await fetchReactionSummary(Number(messageId)) : undefined
             const newMessage: Message = {
                 senderId: message.senderId,
                 username: message.username,
@@ -1294,7 +1337,7 @@ const adapter: typeof oicqAdapter = {
                 anonymousId: message.anonymousId,
                 anonymousflag: message.anonymousflag,
                 bubble_id: message.bubble_id,
-                emoji_reactions: message.emoji_reactions,
+                emoji_reactions: reactions?.length ? reactions : message.emoji_reactions,
             }
             try {
                 await processMessage(data.message, newMessage, {}, roomId)
@@ -1686,12 +1729,12 @@ const adapter: typeof oicqAdapter = {
                         console.error(e)
                     }
                 }
+                // 服务端按时间倒序返回，边界与下一次锚点都取批次里最早的一条
+                const oldestFirst = sortHistoryOldestFirst(batchMessages)
                 // _id 跨适配器不通用，按 时间+发送者+内容 判重
-                const boundary =
-                    roomId < 0
-                        ? batchMessages[0] //群的话只要第一条消息就行
-                        : batchMessages.find((e) => e.senderId == uin)
+                const boundary = roomId < 0 ? oldestFirst[0] : oldestFirst.find((e) => e.senderId == uin)
                 const { fresh, boundaryStored } = await dedupeHistoryBatch(storage, roomId, batchMessages, { boundary })
+                if (roomId < 0 && fresh.length > 0) await fillHistoryReactions(fresh)
                 // 边拉边存：每批消息立即存入数据库
                 if (fresh.length > 0) {
                     await storage.addMessages(roomId, fresh)
@@ -1699,7 +1742,7 @@ const adapter: typeof oicqAdapter = {
                 }
                 if (reachedMinDate) break
                 if (history.messages.length < 2 || batchMessages.length === 0) break
-                messageId = batchMessages[0]._id as string
+                messageId = oldestFirst[0]._id as string
                 if (!boundary || boundaryStored) break
             } catch (e) {
                 console.log(e)

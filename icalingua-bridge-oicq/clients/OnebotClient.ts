@@ -548,6 +548,16 @@ export default class extends EventEmitter<{
     public markMessageAsRead = (message_id: number) => this.callApi('mark_msg_as_read', { message_id })
     public setMsgEmojiLike = (message_id: number, emoji_id: string, set: boolean) =>
         this.callApi('set_msg_emoji_like', { message_id, emoji_id, set })
+    public getMsgEmojiLikes = (message_id: number) =>
+        this.callApi<
+            {
+                emoji_id: string
+                emoji_type: number
+                count: number
+                last_reaction_time: number
+                users: { user_id: number }[]
+            }[]
+        >('get_msg_emoji_likes', { message_id })
     public sendGroupForwardMessage = (group_id: number, messages: { type: 'node'; data: any }[]) =>
         this.callApi<{
             message_id: number
@@ -568,25 +578,23 @@ export default class extends EventEmitter<{
         this.callApi('set_group_kick', { group_id, user_id, reject_add_request })
     public setGroupLeave = (group_id: number, is_dismiss = true) =>
         this.callApi('set_group_leave', { group_id, is_dismiss })
-    public getGroupMessageHistory = (group_id: number, message_seq?: number) =>
+    public getGroupMessageHistory = (group_id: number, message_id?: number) =>
         this.callApi<{
             messages: GroupMessage[]
         }>('get_group_msg_history', {
             group_id,
-            message_seq,
-            message_id: Number(message_seq) || 0,
+            message_id: Number(message_id) || 0,
             count: HISTORY_PAGE_SIZE,
-            reverseOrder: true,
+            reverse_order: true,
         })
-    public getPrivateMessageHistory = (user_id: number, message_seq?: number) =>
+    public getPrivateMessageHistory = (user_id: number, message_id?: number) =>
         this.callApi<{
             messages: PrivateMessage[]
         }>('get_friend_msg_history', {
             user_id,
-            message_seq,
-            message_id: Number(message_seq) || 0,
+            message_id: Number(message_id) || 0,
             count: HISTORY_PAGE_SIZE,
-            reverseOrder: true,
+            reverse_order: true,
         })
     public setGroupRemark = (group_id: number, remark: string) => {
         // not implemented
