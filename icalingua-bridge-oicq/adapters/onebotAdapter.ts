@@ -1435,19 +1435,27 @@ const adapter: typeof oicqAdapter = {
         else runAction('禁言', bot.setGroupBan(gin, memberUin, duration))
     },
     setGroupAnonymousBan(gin: number, flag: string, duration?: number): any {
+        if (bot.isMeow) {
+            clients.messageError('Meow 服务端不支持匿名禁言')
+            return
+        }
         runAction('禁言匿名用户', bot.setGroupAnonymousBan(gin, flag, duration))
     },
     setGroupRemark(gin: number, remark: string): any {
-        bot.setGroupRemark(gin, remark)
+        runAction('设置群备注', bot.setGroupRemark(gin, remark))
     },
     setFriendRemark(uin: number, remark: string): any {
-        bot.setFriendRemark(uin, remark)
+        runAction('设置好友备注', bot.setFriendRemark(uin, remark))
     },
     setGroupKick(gin: number, memberUin: number, rejectAddRequest = false) {
         runAction('移出群成员', bot.setGroupKick(gin, memberUin, rejectAddRequest))
     },
     setGroupLeave(gin: number, isDismiss = false) {
-        runAction(isDismiss ? '解散群聊' : '退出群聊', bot.setGroupLeave(gin, isDismiss))
+        if (isDismiss && bot.isMeow) {
+            clients.messageError('Meow 服务端不支持解散群聊')
+            return
+        }
+        runAction('退出群聊', bot.setGroupLeave(gin, isDismiss))
     },
     async setGroupCard(
         gin: number,
@@ -1582,6 +1590,7 @@ const adapter: typeof oicqAdapter = {
                 birthday: '',
                 area: '',
                 signature:
+                    cleanProfileText(stranger?.long_nick) ||
                     cleanProfileText(stranger?.sign) ||
                     cleanProfileText(stranger?.longNick) ||
                     cleanProfileText(stranger?.personal_note),
@@ -2083,7 +2092,7 @@ const adapter: typeof oicqAdapter = {
                     await fsP.writeFile(p, file as any)
                     file = p
                 }
-                await bot.gfsUpload(gid, file, pid, name)
+                await bot.gfsUpload(gid, file, name || file.split('/').pop() || 'file', pid || '/')
                 if (file.startsWith('/app/.config/QQ/NapCat/temp')) {
                     await fsP.unlink(file)
                 }
@@ -2141,7 +2150,7 @@ const adapter: typeof oicqAdapter = {
                 profile: {
                     uin,
                     nickname: info?.nickname || loginInfo?.nickname || nickname || '',
-                    signature: info?.longNick || info?.sign || info?.personal_note || '',
+                    signature: info?.long_nick || info?.longNick || info?.sign || info?.personal_note || '',
                 },
             })
         } catch (error) {

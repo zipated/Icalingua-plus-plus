@@ -491,6 +491,7 @@ export default class extends EventEmitter<{
             level: number
             login_days: number
             remark?: string
+            long_nick?: string
             longNick?: string
             sign?: string
             personal_note?: string
@@ -577,6 +578,7 @@ export default class extends EventEmitter<{
             message_id: Number(message_seq) || 0,
             count: HISTORY_PAGE_SIZE,
             reverseOrder: true,
+            reverse_order: true,
         })
     public getPrivateMessageHistory = (user_id: number, message_seq?: number) =>
         this.callApi<{
@@ -587,13 +589,10 @@ export default class extends EventEmitter<{
             message_id: Number(message_seq) || 0,
             count: HISTORY_PAGE_SIZE,
             reverseOrder: true,
+            reverse_order: true,
         })
-    public setGroupRemark = (group_id: number, remark: string) => {
-        // not implemented
-    }
-    public setFriendRemark = (user_id: number, remark: string) => {
-        // not implemented
-    }
+    public setGroupRemark = (group_id: number, remark: string) => this.callApi('set_group_remark', { group_id, remark })
+    public setFriendRemark = (user_id: number, remark: string) => this.callApi('set_friend_remark', { user_id, remark })
     public sendFriendPoke = (user_id: number) => this.callApi('send_poke', { user_id })
     public sendGroupPoke = (group_id: number, user_id: number) => this.callApi('send_poke', { user_id, group_id })
     public getCookies = async (domain: string) => {
