@@ -961,8 +961,17 @@ const adapter: typeof oicqAdapter = {
         return null
     },
     async getGroupFileMeta(gin: number, fid: string, resolve) {
-        const data = await bot.getGroupFileUrl(gin, fid, 0)
-        resolve({ url: data.url })
+        try {
+            // 不传 busid，让服务端用默认群文件 busId（硬传 0 会跳过服务端默认回退导致取链失败）
+            const data = await bot.getGroupFileUrl(gin, fid)
+            resolve({ url: data.url })
+        } catch (e) {
+            console.error(e)
+            resolve({
+                name: e?.message || String(e),
+                url: 'error',
+            })
+        }
     },
     async getForwardMsg(resId: string, fileName: string, resolve) {
         try {

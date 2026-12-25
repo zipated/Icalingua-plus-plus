@@ -449,10 +449,10 @@ export default class extends EventEmitter<{
     public setGroupAddRequest = (flag: string, approve = true, sub_type: 'add' | 'invite' = 'add', reason = '') =>
         this.callApi('set_group_add_request', { flag, approve, sub_type, reason })
     public deleteMessage = (message_id: number) => this.callApi('delete_msg', { message_id })
-    public getGroupFileUrl = (group_id: number, file_id: string, busid: number) =>
+    public getGroupFileUrl = (group_id: number, file_id: string, busid?: number) =>
         this.callApi<{
             url: string
-        }>('get_group_file_url', { group_id, file_id, busid })
+        }>('get_group_file_url', busid === undefined ? { group_id, file_id } : { group_id, file_id, busid })
     public getPrivateFileUrl = (file_id: string) =>
         this.callApi<{
             url: string

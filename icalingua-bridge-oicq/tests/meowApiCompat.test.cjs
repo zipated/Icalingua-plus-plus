@@ -50,6 +50,15 @@ async function testClientWireParams() {
     }
     {
         const { client, sent } = createClient()
+        const promise = client.getGroupFileUrl(12345, 'file-uuid-1')
+        assert.equal(sent[0].action, 'get_group_file_url')
+        assert.deepEqual(sent[0].params, { group_id: 12345, file_id: 'file-uuid-1' })
+        assert.equal('busid' in sent[0].params, false, '未指定 busid 时不能发 busid:0，交由服务端默认 102')
+        await replyOk(client, sent[0], { url: 'https://example.com/ftn_handler/abc' })
+        assert.equal((await promise).url, 'https://example.com/ftn_handler/abc')
+    }
+    {
+        const { client, sent } = createClient()
         const promise = client.getStrangerInfo(67890, true)
         const data = { user_id: 67890, nickname: 'Alice', remark: '', sex: 'female', age: 0, long_nick: 'Meow 签名' }
         await replyOk(client, sent[0], data)
@@ -65,10 +74,12 @@ function loadAdapterWithFakes() {
         setGroupRemark: [],
         setFriendRemark: [],
         gfsUpload: [],
+        getGroupFileUrl: [],
         strangerInfo: [],
     }
     const errors = []
     let failRemark = false
+    let failGroupFileUrl = false
 
     class FakeBot extends EventEmitter {
         constructor() {
@@ -106,6 +117,11 @@ function loadAdapterWithFakes() {
         }
         async gfsUpload(groupId, file, name, folderId) {
             calls.gfsUpload.push([groupId, file, name, folderId])
+        }
+        async getGroupFileUrl(groupId, fileId, busid) {
+            calls.getGroupFileUrl.push([groupId, fileId, busid])
+            if (failGroupFileUrl) throw new Error('group file url failed: retCode 100')
+            return { url: 'https://example.com/download/' + fileId }
         }
         async getStrangerInfo(userId) {
             calls.strangerInfo.push(userId)
@@ -174,6 +190,9 @@ function loadAdapterWithFakes() {
             setFailRemark: (v) => {
                 failRemark = v
             },
+            setFailGroupFileUrl: (v) => {
+                failGroupFileUrl = v
+            },
             finish: (restoreModuleLoad) => {
                 Module._load = restoreModuleLoad ? origLoad : Module._load
             },
@@ -215,6 +234,22 @@ async function testAdapterAgainstMeow() {
         adapter.setGroupLeave(-12345, false)
         await new Promise((r) => setImmediate(r))
         assert.deepEqual(calls.setGroupLeave, [[-12345, false]])
+
+        const metaOk = await new Promise((resolve) => adapter.getGroupFileMeta(12345, 'file-uuid-1', resolve))
+        assert.deepEqual(metaOk, { url: 'https://example.com/download/file-uuid-1' })
+        assert.deepEqual(calls.getGroupFileUrl[0], [12345, 'file-uuid-1', undefined])
+
+        env.setFailGroupFileUrl(true)
+        // 取链失败必须照样回调 resolve，不能挂起 processMessage / 下载流程
+        const metaFail = await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('getGroupFileMeta 失败时未回调 resolve')), 1000)
+            adapter.getGroupFileMeta(12345, 'bad-file', (meta) => {
+                clearTimeout(timer)
+                resolve(meta)
+            })
+        })
+        assert.deepEqual(metaFail, { name: 'group file url failed: retCode 100', url: 'error' })
+        env.setFailGroupFileUrl(false)
 
         bot().isMeow = false
         adapter.setGroupLeave(-12345, true)
