@@ -2089,12 +2089,28 @@ const adapter: typeof oicqAdapter = {
     getBkn: () => bkn,
 
     acquireGfs(gid: number) {
+        const fileCache = new Map<string, GfsFileStat>()
         const ls = async (fid?: string) => {
             let res: Awaited<ReturnType<typeof bot.gfsListDir>>
             if (!fid || fid === '/') {
                 res = await bot.gfsListRoot(gid)
             } else {
                 res = await bot.gfsListDir(gid, fid)
+            }
+            for (const it of res.files) {
+                fileCache.set(it.file_id, {
+                    fid: it.file_id,
+                    pid: fid || '/',
+                    name: it.file_name,
+                    user_id: Number(it.uploader),
+                    create_time: Number(it.modify_time),
+                    size: Number(it.size),
+                    duration: it.dead_time,
+                    busid: it.busid,
+                    md5: '',
+                    sha1: '',
+                    download_times: it.download_times,
+                })
             }
             return [
                 ...res.folders.map(
@@ -2127,8 +2143,51 @@ const adapter: typeof oicqAdapter = {
                 ),
             ]
         }
-        const download = (fid) => {
-            return bot.gfsDownloadUrl(gid, fid)
+        // 文件管理器页面按 fid 调 download 后读取返回对象的 name；Meow 的 get_group_file_url 只回 url，
+        // 需要从 ls 缓存（或兜底遍历目录）补上文件名和 busid，避免下载提示与保存文件名变成 undefined
+        const findFile = async (fid: string): Promise<GfsFileStat | undefined> => {
+            const hit = fileCache.get(fid)
+            if (hit) return hit
+            const queue: string[] = ['/']
+            const visited = new Set<string>()
+            let budget = 20
+            while (queue.length && budget-- > 0) {
+                const dir = queue.shift() as string
+                if (visited.has(dir)) continue
+                visited.add(dir)
+                let list: Awaited<ReturnType<typeof bot.gfsListDir>>
+                try {
+                    list = dir === '/' ? await bot.gfsListRoot(gid) : await bot.gfsListDir(gid, dir)
+                } catch {
+                    continue
+                }
+                for (const f of list.files) {
+                    const stat: GfsFileStat = {
+                        fid: f.file_id,
+                        pid: dir,
+                        name: f.file_name,
+                        user_id: Number(f.uploader),
+                        create_time: Number(f.modify_time),
+                        size: Number(f.size),
+                        duration: f.dead_time,
+                        busid: f.busid,
+                        md5: '',
+                        sha1: '',
+                        download_times: f.download_times,
+                    }
+                    fileCache.set(f.file_id, stat)
+                    if (f.file_id === fid) return stat
+                }
+                for (const folder of list.folders) {
+                    if (folder.folder_id && !visited.has(folder.folder_id)) queue.push(folder.folder_id)
+                }
+            }
+            return undefined
+        }
+        const download = async (fid: string) => {
+            const file = await findFile(fid)
+            const res = await bot.getGroupFileUrl(gid, fid, file?.busid)
+            return { ...(file || {}), name: file?.name || fid, url: res.url }
         }
         return {
             gid,

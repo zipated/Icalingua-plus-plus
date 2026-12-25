@@ -123,6 +123,23 @@ function loadAdapterWithFakes() {
             if (failGroupFileUrl) throw new Error('group file url failed: retCode 100')
             return { url: 'https://example.com/download/' + fileId }
         }
+        async gfsListRoot(groupId) {
+            calls.gfsListRoot = (calls.gfsListRoot || []).concat([[groupId]])
+            return {
+                files: [{ file_id: 'root-file', file_name: '根目录.pdf', uploader: 1, modify_time: 1700000000, size: 123, busid: 102 }],
+                folders: [{ folder_id: 'dir-a', folder_name: '资料夹' }],
+            }
+        }
+        async gfsListDir(groupId, dirId) {
+            calls.gfsListDir = (calls.gfsListDir || []).concat([[groupId, dirId]])
+            if (dirId === 'dir-a') {
+                return {
+                    files: [{ file_id: 'nested-file', file_name: '子目录文档.docx', uploader: 2, modify_time: 1700000001, size: 456, busid: 104 }],
+                    folders: [],
+                }
+            }
+            return { files: [], folders: [] }
+        }
         async getStrangerInfo(userId) {
             calls.strangerInfo.push(userId)
             return { user_id: userId, nickname: 'User' + userId, long_nick: '签名-' + userId, sex: 'male', age: 18 }
@@ -250,6 +267,25 @@ async function testAdapterAgainstMeow() {
         })
         assert.deepEqual(metaFail, { name: 'group file url failed: retCode 100', url: 'error' })
         env.setFailGroupFileUrl(false)
+
+        // 文件管理器 acquireGfs().download 必须带回 name（否则提示“即将开始下载 undefined”）并使用列表里的 busid
+        const gfs = adapter.acquireGfs(12345)
+        await gfs.ls('/')
+        const dlRoot = await gfs.download('root-file')
+        assert.equal(dlRoot.name, '根目录.pdf')
+        assert.equal(dlRoot.url, 'https://example.com/download/root-file')
+        assert.equal(calls.getGroupFileUrl.at(-1)[2], 102, '列表已知 busid 时应透传给 get_group_file_url')
+
+        // 未 ls 过的子目录文件：download 内部兜底遍历目录找到文件名，且透传非默认 busid
+        const freshGfs = adapter.acquireGfs(12345)
+        const dlNested = await freshGfs.download('nested-file')
+        assert.equal(dlNested.name, '子目录文档.docx')
+        assert.equal(calls.getGroupFileUrl.at(-1)[2], 104, '子目录文件的 busid 应透传')
+
+        // 兜底也找不到时不应返回 undefined 文件名
+        const dlUnknown = await freshGfs.download('unknown-fid')
+        assert.equal(dlUnknown.name, 'unknown-fid')
+        assert.equal(calls.getGroupFileUrl.at(-1)[2], undefined)
 
         bot().isMeow = false
         adapter.setGroupLeave(-12345, true)
